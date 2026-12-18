@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "PairingSession": {
+      "title": "PairingSession",
+      "description": "An account-less pairing room identified by a short sync code and QR payload, linking anonymous device UUIDs in real time.",
+      "type": "object",
+      "properties": {
+        "syncCode": {
+          "type": "string",
+          "description": "Short 6-digit pairing code shown on screen and embedded in QR payload."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the session creator."
+        },
+        "hostDeviceId": {
+          "type": "string",
+          "description": "Anonymous UUID v4 of the host device."
+        },
+        "hostDeviceName": {
+          "type": "string",
+          "description": "Human-friendly label of the host device."
+        },
+        "peerDeviceId": {
+          "type": "string",
+          "description": "Anonymous UUID v4 of the paired peer device."
+        },
+        "peerDeviceName": {
+          "type": "string",
+          "description": "Human-friendly label of the paired peer device."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Authorized Firebase UIDs participating in this session (bounded to 4)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "paired", "closed"],
+          "description": "Lifecycle status of the pairing session."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp for waiting pairing sessions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "syncCode",
+        "hostUid",
+        "hostDeviceId",
+        "hostDeviceName",
+        "memberUids",
+        "status",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncRequest": {
+      "title": "SyncRequest",
+      "description": "A real-time permission approval, data sync, or action trigger sent across paired devices.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Parent pairing session ID."
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the request sender."
+        },
+        "senderDeviceId": {
+          "type": "string",
+          "description": "Anonymous UUID v4 of the sending device."
+        },
+        "senderDeviceName": {
+          "type": "string",
+          "description": "Friendly label of the sending device."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized authorized UIDs from the parent PairingSession."
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["PERMISSION", "DATA_SYNC", "ACTION_TRIGGER"],
+          "description": "Category of the cross-device sync request."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short title describing the permission or sync action."
+        },
+        "payload": {
+          "type": "string",
+          "description": "Data payload or permission scope details."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"],
+          "description": "Resolution status of the request."
+        },
+        "respondedByDeviceId": {
+          "type": "string",
+          "description": "Anonymous UUID v4 of the device that accepted or rejected the request."
+        },
+        "responseNote": {
+          "type": "string",
+          "description": "Optional note attached by the responding device."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "sessionId",
+        "senderUid",
+        "senderDeviceId",
+        "senderDeviceName",
+        "memberUids",
+        "requestType",
+        "title",
+        "payload",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeviceNode": {
+      "title": "DeviceNode",
+      "description": "Local anonymous device identity record synced to the signed-in user's device list.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "Anonymous UUID v4 generated locally on the device."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "User-configurable alias for this device."
+        },
+        "lastPairedCode": {
+          "type": "string",
+          "description": "Last short sync code this device joined or hosted."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["deviceId", "deviceName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/pairing_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PairingSession" },
+      "description": "Active and historical pairing sessions keyed by 6-digit sync code."
+    },
+    "/pairing_sessions/{sessionId}/sync_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/SyncRequest" },
+      "description": "Real-time permission and data sync requests exchanged within a pairing session."
+    },
+    "/users/{userId}/device_nodes/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceNode" },
+      "description": "Per-user registry of anonymous device UUID nodes."
+    }
+  }
+}

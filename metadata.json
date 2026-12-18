@@ -1,0 +1,6 @@
+{
+  "name": "PairSync",
+  "description": "Real-time multi-device session pairing and instant permission sync using device UUIDs, QR codes, and short sync codes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

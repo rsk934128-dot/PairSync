@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">PairSync</string>
+    <string name="auth_headline">Zero-Friction Device Pairing</string>
+    <string name="auth_subhead">Generate an anonymous Device UUID, pair via QR or short sync code, and approve requests across devices in real time.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="tab_pair">Pair</string>
+    <string name="tab_sync">Live Sync</string>
+    <string name="tab_identity">Identity</string>
+    <string name="host_session_title">Host a Pairing Session</string>
+    <string name="host_session_cta">Generate Sync Code &amp; QR</string>
+    <string name="join_session_title">Join with Sync Code or QR</string>
+    <string name="join_code_label">6-Digit Sync Code</string>
+    <string name="join_now_cta">Pair Device</string>
+    <string name="scan_qr_cta">Scan QR</string>
+    <string name="camera_permission_needed">Camera permission is required to scan a pairing QR code. You can also enter the 6-digit sync code manually.</string>
+    <string name="grant_camera_cta">Allow Camera</string>
+    <string name="send_request_cta">Send Sync Request</string>
+    <string name="accept_cta">Accept</string>
+    <string name="decline_cta">Decline</string>
+    <string name="end_session_cta">End Session</string>
+    <string name="regenerate_uuid_cta">Regenerate Device UUID</string>
+</resources>

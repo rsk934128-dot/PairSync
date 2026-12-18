@@ -1,0 +1,224 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMemberList(list) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 4 &&
+             list[0] is string &&
+             list[0].size() >= 1 &&
+             list[0].size() <= 128;
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidPairingSession(data) {
+      return data.syncCode is string && data.syncCode.size() >= 4 && data.syncCode.size() <= 12 &&
+             data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.hostDeviceId is string && data.hostDeviceId.size() >= 8 && data.hostDeviceId.size() <= 64 &&
+             data.hostDeviceName is string && data.hostDeviceName.size() >= 1 && data.hostDeviceName.size() <= 60 &&
+             (!('peerDeviceId' in data) || (data.peerDeviceId is string && data.peerDeviceId.size() >= 8 && data.peerDeviceId.size() <= 64)) &&
+             (!('peerDeviceName' in data) || (data.peerDeviceName is string && data.peerDeviceName.size() >= 1 && data.peerDeviceName.size() <= 60)) &&
+             isValidMemberList(data.memberUids) &&
+             data.status in ['waiting', 'paired', 'closed'] &&
+             data.expiresAt is timestamp &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncRequest(data) {
+      return data.sessionId is string && data.sessionId.size() >= 4 && data.sessionId.size() <= 64 &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderDeviceId is string && data.senderDeviceId.size() >= 8 && data.senderDeviceId.size() <= 64 &&
+             data.senderDeviceName is string && data.senderDeviceName.size() >= 1 && data.senderDeviceName.size() <= 60 &&
+             isValidMemberList(data.memberUids) &&
+             data.requestType in ['PERMISSION', 'DATA_SYNC', 'ACTION_TRIGGER'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.payload is string && data.payload.size() <= 1000 &&
+             data.status in ['pending', 'accepted', 'rejected'] &&
+             (!('respondedByDeviceId' in data) || (data.respondedByDeviceId is string && data.respondedByDeviceId.size() >= 8 && data.respondedByDeviceId.size() <= 64)) &&
+             (!('responseNote' in data) || (data.responseNote is string && data.responseNote.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDeviceNode(data) {
+      return data.deviceId is string && data.deviceId.size() >= 8 && data.deviceId.size() <= 64 &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 60 &&
+             (!('lastPairedCode' in data) || (data.lastPairedCode is string && data.lastPairedCode.size() <= 12)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- COLLECTIONS ---
+    match /pairing_sessions/{sessionId} {
+      // List strictly requires user membership in memberUids (matches client whereArrayContains)
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      // Get allowed for members, or for checking an active waiting session by exact code
+      allow get: if isSignedIn() && isValidId(sessionId) && (
+        resource == null ||
+        request.auth.uid in resource.data.memberUids ||
+        (resource.data.status == 'waiting' && resource.data.expiresAt > request.time)
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       isValidPairingSession(incoming()) &&
+                       incoming().keys().hasAll(['syncCode', 'hostUid', 'hostDeviceId', 'hostDeviceName', 'memberUids', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['syncCode', 'hostUid', 'hostDeviceId', 'hostDeviceName', 'memberUids', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().syncCode == sessionId &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().status == 'waiting';
+
+      allow update: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       isValidPairingSession(incoming()) && (
+                         // Action 1: Peer with a different UID joins a waiting session
+                         (
+                           existing().status == 'waiting' &&
+                           existing().expiresAt > request.time &&
+                           incoming().status == 'paired' &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() == 1 &&
+                           incoming().memberUids.size() == 2 &&
+                           existing().hostUid in incoming().memberUids &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().peerDeviceId is string &&
+                           incoming().peerDeviceName is string &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().syncCode == existing().syncCode &&
+                           incoming().hostDeviceId == existing().hostDeviceId &&
+                           incoming().hostDeviceName == existing().hostDeviceName &&
+                           incoming().expiresAt == existing().expiresAt &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['peerDeviceId', 'peerDeviceName', 'memberUids', 'status', 'updatedAt'])
+                         ) ||
+                         // Action 2: Same Google account pairs a second device onto a waiting session
+                         (
+                           existing().status == 'waiting' &&
+                           existing().expiresAt > request.time &&
+                           incoming().status == 'paired' &&
+                           request.auth.uid == existing().hostUid &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().peerDeviceId is string &&
+                           incoming().peerDeviceName is string &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().syncCode == existing().syncCode &&
+                           incoming().hostDeviceId == existing().hostDeviceId &&
+                           incoming().hostDeviceName == existing().hostDeviceName &&
+                           incoming().expiresAt == existing().expiresAt &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['peerDeviceId', 'peerDeviceName', 'status', 'updatedAt'])
+                         ) ||
+                         // Action 3: Close an active session (terminal state)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           existing().status != 'closed' &&
+                           incoming().status == 'closed' &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().syncCode == existing().syncCode &&
+                           incoming().hostDeviceId == existing().hostDeviceId &&
+                           incoming().hostDeviceName == existing().hostDeviceName &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().expiresAt == existing().expiresAt &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && request.auth.uid == existing().hostUid;
+
+      match /sync_requests/{requestId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(requestId) &&
+                      (resource == null || request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(requestId) &&
+                         isValidSyncRequest(incoming()) &&
+                         incoming().keys().hasAll(['sessionId', 'senderUid', 'senderDeviceId', 'senderDeviceName', 'memberUids', 'requestType', 'title', 'payload', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['sessionId', 'senderUid', 'senderDeviceId', 'senderDeviceName', 'memberUids', 'requestType', 'title', 'payload', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().sessionId == sessionId &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().status == 'pending' &&
+                         exists(/databases/$(database)/documents/pairing_sessions/$(sessionId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/pairing_sessions/$(sessionId)).data.memberUids &&
+                         get(/databases/$(database)/documents/pairing_sessions/$(sessionId)).data.status != 'closed' &&
+                         incoming().memberUids == get(/databases/$(database)/documents/pairing_sessions/$(sessionId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(requestId) &&
+                         isValidSyncRequest(incoming()) &&
+                         request.auth.uid in existing().memberUids &&
+                         existing().status == 'pending' &&
+                         (incoming().status == 'accepted' || incoming().status == 'rejected') &&
+                         incoming().respondedByDeviceId is string &&
+                         incoming().sessionId == existing().sessionId &&
+                         incoming().senderUid == existing().senderUid &&
+                         incoming().senderDeviceId == existing().senderDeviceId &&
+                         incoming().senderDeviceName == existing().senderDeviceName &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().requestType == existing().requestType &&
+                         incoming().title == existing().title &&
+                         incoming().payload == existing().payload &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedByDeviceId', 'responseNote', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(sessionId) && isValidId(requestId) && request.auth.uid == existing().senderUid;
+      }
+    }
+
+    match /users/{userId}/device_nodes/{deviceId} {
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow get: if isSignedIn() && isValidId(deviceId) && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       request.auth.uid == userId &&
+                       isValidDeviceNode(incoming()) &&
+                       incoming().keys().hasAll(['deviceId', 'deviceName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['deviceId', 'deviceName', 'lastPairedCode', 'createdAt', 'updatedAt']) &&
+                       incoming().deviceId == deviceId;
+
+      allow update: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       request.auth.uid == userId &&
+                       isValidDeviceNode(incoming()) &&
+                       incoming().deviceId == existing().deviceId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'lastPairedCode', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(deviceId) && request.auth.uid == userId;
+    }
+  }
+}
