@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -34,7 +35,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -231,43 +231,13 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         ),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        SelectionContainer {
                             Text(
                                 text = errorMessage.orEmpty(),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(14.dp)
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    errorMessage = null
-                                    isLoading = true
-                                    signInWithGoogleBrowserFallback(
-                                        context = context,
-                                        onAuthSuccess = {
-                                            isLoading = false
-                                            onAuthSuccess()
-                                        },
-                                        onAuthError = { msg ->
-                                            isLoading = false
-                                            errorMessage = msg
-                                        },
-                                        scope = scope,
-                                        onAuthCancelled = {
-                                            isLoading = false
-                                        }
-                                    )
-                                },
-                                enabled = !isLoading,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("browser_google_sign_in_button")
-                            ) {
-                                Text("Browser Google Sign-In")
-                            }
                         }
                     }
                 }

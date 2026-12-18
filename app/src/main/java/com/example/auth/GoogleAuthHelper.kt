@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.Credential
@@ -21,7 +23,6 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -48,6 +50,29 @@ private fun resolveDefaultWebClientId(context: Context): String? {
     return runCatching { context.getString(resId) }
         .getOrNull()
         ?.takeIf { it.isNotBlank() }
+}
+
+@Suppress("DEPRECATION")
+private fun getAppSigningSha1(context: Context): String? {
+    return runCatching {
+        val pm = context.packageManager
+        val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo
+            val certs = if (signingInfo?.hasMultipleSigners() == true) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo?.signingCertificateHistory
+            }
+            certs?.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return@runCatching null
+
+        val digest = MessageDigest.getInstance("SHA-1").digest(sigBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    }.getOrNull()
 }
 
 private suspend fun signInFirebaseWithCredential(cred: Credential): Boolean {
@@ -81,18 +106,6 @@ fun attemptAutoSignIn(
 
     val launchScope = (activity as? LifecycleOwner)?.lifecycleScope ?: scope
     launchScope.launch {
-        try {
-            val pending = Firebase.auth.pendingAuthResult?.await()
-            if (pending?.user != null || Firebase.auth.currentUser != null) {
-                withContext(Dispatchers.Main) { onAuthSuccess() }
-                return@launch
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w("Auth", "Pending auth check failed: ${e.message}")
-        }
-
         val clientId = resolveDefaultWebClientId(context) ?: run {
             withContext(Dispatchers.Main) { onUnauthenticated() }
             return@launch
@@ -152,14 +165,10 @@ fun onGoogleSignInClicked(
 
             val cred = try {
                 credentialManager.getCredential(activity, primaryRequest).credential
+            } catch (cancel: GetCredentialCancellationException) {
+                throw cancel
             } catch (primaryErr: GetCredentialException) {
-                Log.w("Auth", "Primary CredentialManager failed (${primaryErr::class.java.simpleName}), trying GetGoogleIdOption", primaryErr)
-                if (primaryErr is GetCredentialCancellationException) {
-                    // Play Services often emits GetCredentialCancellationException on ColorOS/MIUI or SHA-1 mismatch;
-                    // fall back straight to Firebase Web OAuth instead of bouncing back to login.
-                    launchBrowserOAuthSignIn(activity, onAuthSuccess, onAuthError, onAuthCancelled)
-                    return@launch
-                }
+                Log.w("Auth", "Primary GetSignInWithGoogleOption failed (${primaryErr::class.java.simpleName}), trying GetGoogleIdOption", primaryErr)
                 val fallbackOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(clientId)
@@ -174,70 +183,39 @@ fun onGoogleSignInClicked(
             if (signInFirebaseWithCredential(cred)) {
                 withContext(Dispatchers.Main) { onAuthSuccess() }
             } else {
-                launchBrowserOAuthSignIn(activity, onAuthSuccess, onAuthError, onAuthCancelled)
+                withContext(Dispatchers.Main) {
+                    onAuthError("Unexpected credential type returned by Google Sign-In")
+                }
+            }
+        } catch (e: GetCredentialCancellationException) {
+            val sha1 = getAppSigningSha1(context)
+            Log.w("Auth", "Google Sign-In cancelled or rejected (APK SHA-1: $sha1): ${e.message}", e)
+            withContext(Dispatchers.Main) {
+                onAuthCancelled()
+                val shaHint = if (!sha1.isNullOrBlank()) {
+                    "\n\nAPK SHA-1: $sha1"
+                } else {
+                    ""
+                }
+                onAuthError(
+                    "Google Sign-In did not complete. If you selected an account and returned here, make sure this APK's SHA-1 fingerprint is registered in Firebase Console.$shaHint"
+                )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialException) {
-            Log.w("Auth", "CredentialManager failed (${e::class.java.simpleName}), falling back to browser OAuth", e)
-            launchBrowserOAuthSignIn(activity, onAuthSuccess, onAuthError, onAuthCancelled)
+            val sha1 = getAppSigningSha1(context)
+            Log.e("Auth", "Google Sign-In CredentialException (APK SHA-1: $sha1)", e)
+            withContext(Dispatchers.Main) {
+                val base = e.localizedMessage ?: "Google Sign-In failed (${e::class.java.simpleName})"
+                val shaHint = if (!sha1.isNullOrBlank()) "\n\nAPK SHA-1: $sha1" else ""
+                onAuthError("$base$shaHint")
+            }
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             withContext(Dispatchers.Main) {
                 onAuthError(e.localizedMessage ?: "Sign in failed")
             }
-        }
-    }
-}
-
-fun signInWithGoogleBrowserFallback(
-    context: Context,
-    onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
-    scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
-) {
-    val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Browser Google Sign-In without an Activity context")
-        return
-    }
-    val launchScope = (activity as? LifecycleOwner)?.lifecycleScope ?: scope
-    launchScope.launch {
-        launchBrowserOAuthSignIn(activity, onAuthSuccess, onAuthError, onAuthCancelled)
-    }
-}
-
-private suspend fun launchBrowserOAuthSignIn(
-    activity: Activity,
-    onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit = {}
-) {
-    try {
-        val pending = Firebase.auth.pendingAuthResult?.await()
-        if (pending?.user != null || Firebase.auth.currentUser != null) {
-            withContext(Dispatchers.Main) { onAuthSuccess() }
-            return
-        }
-        val provider = OAuthProvider.newBuilder("google.com").build()
-        val result = Firebase.auth.startActivityForSignInWithProvider(activity, provider).await()
-        if (result.user != null || Firebase.auth.currentUser != null) {
-            withContext(Dispatchers.Main) { onAuthSuccess() }
-        } else {
-            withContext(Dispatchers.Main) {
-                onAuthError("Google Sign-In did not return a user session.")
-            }
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        val msg = e.localizedMessage ?: "Browser Google Sign-In failed"
-        if (msg.contains("cancel", ignoreCase = true)) {
-            Log.w("Auth", "Browser Google Sign-In cancelled: $msg")
-            withContext(Dispatchers.Main) { onAuthCancelled() }
-        } else {
-            Log.e("Auth", "Browser Google Sign-In failed", e)
-            withContext(Dispatchers.Main) { onAuthError(msg) }
         }
     }
 }
