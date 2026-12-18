@@ -25,7 +25,18 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import { auth, db, googleProvider, isFirebaseConfigured } from "./firebase.js";
+import {
+  auth,
+  clearLocalFirebaseConfig,
+  db,
+  DEFAULT_AUTH_DOMAIN,
+  DEFAULT_DATABASE_ID,
+  DEFAULT_PROJECT_ID,
+  googleProvider,
+  isFirebaseConfigured,
+  isUsingLocalFirebaseConfig,
+  saveLocalFirebaseConfig,
+} from "./firebase.js";
 import {
   getOrCreateWebIdentity,
   rotateWebDeviceId,
@@ -56,6 +67,9 @@ export default function App() {
   );
   const [statusMessage, setStatusMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [webApiKey, setWebApiKey] = useState("");
+  const [webAppId, setWebAppId] = useState("");
+  const [configError, setConfigError] = useState("");
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -301,15 +315,86 @@ export default function App() {
     }
   }
 
+  function handleSaveBrowserConfig(e) {
+    e.preventDefault();
+    if (!webApiKey.trim() || !webAppId.trim()) {
+      setConfigError("Please enter both your Firebase Web API Key and Web App ID.");
+      return;
+    }
+    saveLocalFirebaseConfig({
+      apiKey: webApiKey,
+      appId: webAppId,
+      authDomain: DEFAULT_AUTH_DOMAIN,
+      projectId: DEFAULT_PROJECT_ID,
+      databaseId: DEFAULT_DATABASE_ID,
+    });
+    window.location.reload();
+  }
+
   if (!isFirebaseConfigured) {
     return (
       <div className="shell">
-        <div className="card">
-          <h2>Firebase Web Config Required</h2>
-          <p className="muted">
-            Copy <code>web/.env.example</code> to <code>web/.env.local</code> and add your
-            Firebase Web App API key and App ID from Firebase Console.
-          </p>
+        <div className="card stack" style={{ maxWidth: 640, margin: "32px auto" }}>
+          <div className="brand">
+            <div className="brand-badge">
+              <Zap size={22} />
+            </div>
+            <div>
+              <h2 style={{ margin: 0 }}>Firebase Web Config Required</h2>
+              <div className="muted">Connect {window.location.host} to PairSync Firebase</div>
+            </div>
+          </div>
+
+          <div className="subcard stack">
+            <strong>Option 1: Quick Connect in this browser</strong>
+            <p className="muted" style={{ margin: 0 }}>
+              Open Firebase Console → Project Settings → Your apps → Web App, then paste your{" "}
+              <code>apiKey</code> and <code>appId</code> below. Also add{" "}
+              <code>{window.location.hostname}</code> under Authentication → Settings → Authorized
+              domains.
+            </p>
+            <form className="stack" onSubmit={handleSaveBrowserConfig}>
+              <label>
+                <span className="muted">VITE_FIREBASE_API_KEY</span>
+                <input
+                  value={webApiKey}
+                  onChange={(e) => setWebApiKey(e.target.value)}
+                  placeholder="AIzaSy..."
+                />
+              </label>
+              <label>
+                <span className="muted">VITE_FIREBASE_APP_ID</span>
+                <input
+                  value={webAppId}
+                  onChange={(e) => setWebAppId(e.target.value)}
+                  placeholder="1:607256581382:web:..."
+                />
+              </label>
+              {configError && <div className="muted" style={{ color: "#fb7185" }}>{configError}</div>}
+              <button className="btn-primary" type="submit">
+                Save &amp; Connect
+              </button>
+            </form>
+          </div>
+
+          <div className="subcard stack">
+            <strong>Option 2: Set Environment Variables in Vercel (or web/.env.local)</strong>
+            <pre
+              className="mono"
+              style={{
+                margin: 0,
+                fontSize: "0.78rem",
+                whiteSpace: "pre-wrap",
+                color: "#94a3b8",
+              }}
+            >
+{`VITE_FIREBASE_API_KEY=<your-web-api-key>
+VITE_FIREBASE_APP_ID=<your-web-app-id>
+VITE_FIREBASE_AUTH_DOMAIN=${DEFAULT_AUTH_DOMAIN}
+VITE_FIREBASE_PROJECT_ID=${DEFAULT_PROJECT_ID}
+VITE_FIRESTORE_DATABASE_ID=${DEFAULT_DATABASE_ID}`}
+            </pre>
+          </div>
         </div>
       </div>
     );
@@ -366,8 +451,19 @@ export default function App() {
             </div>
           </div>
         </div>
-        <div className="row">
+        <div className="row" style={{ flexWrap: "wrap" }}>
           <span className="muted">{user.email}</span>
+          {isUsingLocalFirebaseConfig && (
+            <button
+              className="btn-ghost"
+              onClick={() => {
+                clearLocalFirebaseConfig();
+                window.location.reload();
+              }}
+            >
+              Reset Config
+            </button>
+          )}
           <button className="btn-ghost" onClick={() => signOut(auth)}>
             <LogOut size={16} /> Sign Out
           </button>

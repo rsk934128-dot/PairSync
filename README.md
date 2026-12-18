@@ -209,3 +209,15 @@ npm install
 npm run dev
 ```
 
+### Deploy Web Companion to Vercel
+
+1. Set **Root Directory** to `web` (Framework Preset: `Vite`).
+2. Add Environment Variables from `web/.env.example`:
+   - `VITE_FIREBASE_API_KEY`
+   - `VITE_FIREBASE_APP_ID`
+   - `VITE_FIREBASE_AUTH_DOMAIN`
+   - `VITE_FIREBASE_PROJECT_ID`
+   - `VITE_FIRESTORE_DATABASE_ID`
+3. In **Firebase Console → Authentication → Settings → Authorized domains**, add your Vercel domain (e.g., `pair-sync.vercel.app`) so Google Sign-In works in the browser.
+
+
