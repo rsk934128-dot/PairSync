@@ -9,45 +9,42 @@ export const DEFAULT_AUTH_DOMAIN = "gen-lang-client-0712496286.firebaseapp.com";
 export const DEFAULT_DATABASE_ID =
   "ai-studio-android-pairsync-cc7e9efc-2a92-4484-abb8-60c6628a3d4b";
 
-function readLocalFirebaseConfig() {
-  try {
-    const raw = localStorage.getItem(LOCAL_CONFIG_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
+const DEFAULT_WEB_CONFIG = {
+  apiKey: "AIzaSyAnmytE05URnd9or33aSaGHe4Jz8zUINkA",
+  authDomain: DEFAULT_AUTH_DOMAIN,
+  projectId: DEFAULT_PROJECT_ID,
+  storageBucket: "gen-lang-client-0712496286.firebasestorage.app",
+  messagingSenderId: "607256581382",
+  appId: "1:607256581382:web:7dd1cf5103a709e0f47a87",
+};
 
-export function saveLocalFirebaseConfig({ apiKey, appId, authDomain, projectId, databaseId }) {
-  localStorage.setItem(
-    LOCAL_CONFIG_KEY,
-    JSON.stringify({
-      apiKey: (apiKey || "").trim(),
-      appId: (appId || "").trim(),
-      authDomain: (authDomain || DEFAULT_AUTH_DOMAIN).trim(),
-      projectId: (projectId || DEFAULT_PROJECT_ID).trim(),
-      databaseId: (databaseId || DEFAULT_DATABASE_ID).trim(),
-    })
-  );
+export function saveLocalFirebaseConfig() {
+  // Web app config is now built into DEFAULT_WEB_CONFIG; clear any stale override.
+  clearLocalFirebaseConfig();
 }
 
 export function clearLocalFirebaseConfig() {
-  localStorage.removeItem(LOCAL_CONFIG_KEY);
+  try {
+    localStorage.removeItem(LOCAL_CONFIG_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }
 
-const localCfg = readLocalFirebaseConfig();
-const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY;
-const envAppId = import.meta.env.VITE_FIREBASE_APP_ID;
+// Clear any stale browser-cached key from earlier setup attempts so the new Web App key takes effect immediately.
+clearLocalFirebaseConfig();
 
-export const isUsingLocalFirebaseConfig = Boolean(
-  (!envApiKey || !envAppId) && localCfg.apiKey && localCfg.appId
-);
+export const isUsingLocalFirebaseConfig = false;
 
 const firebaseConfig = {
-  apiKey: envApiKey || localCfg.apiKey || "",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || localCfg.authDomain || DEFAULT_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || localCfg.projectId || DEFAULT_PROJECT_ID,
-  appId: envAppId || localCfg.appId || "",
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || DEFAULT_WEB_CONFIG.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || DEFAULT_WEB_CONFIG.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || DEFAULT_WEB_CONFIG.projectId,
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || DEFAULT_WEB_CONFIG.storageBucket,
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || DEFAULT_WEB_CONFIG.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || DEFAULT_WEB_CONFIG.appId,
 };
 
 export const isFirebaseConfigured = Boolean(
@@ -55,8 +52,7 @@ export const isFirebaseConfigured = Boolean(
 );
 
 const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
-const databaseId =
-  import.meta.env.VITE_FIRESTORE_DATABASE_ID || localCfg.databaseId || DEFAULT_DATABASE_ID;
+const databaseId = import.meta.env.VITE_FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID;
 
 export const auth = app ? getAuth(app) : null;
 export const googleProvider = app ? new GoogleAuthProvider() : null;
