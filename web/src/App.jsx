@@ -1,0 +1,593 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { onAuthStateChanged, signInWithPopup, signOut } from "firebase/auth";
+import {
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  CheckCircle2,
+  Fingerprint,
+  Link2,
+  LogOut,
+  QrCode,
+  RefreshCw,
+  Send,
+  XCircle,
+  Zap,
+} from "lucide-react";
+import { auth, db, googleProvider, isFirebaseConfigured } from "./firebase.js";
+import {
+  getOrCreateWebIdentity,
+  rotateWebDeviceId,
+  updateWebDeviceName,
+} from "./utils/deviceIdentity.js";
+
+function parseSyncCode(raw) {
+  const trimmed = (raw || "").trim();
+  const prefix = "pairsync://join/";
+  const extracted = trimmed.toLowerCase().startsWith(prefix)
+    ? trimmed.slice(prefix.length).split("?")[0]
+    : trimmed;
+  return extracted.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12);
+}
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [identity, setIdentity] = useState(() => getOrCreateWebIdentity());
+  const [sessions, setSessions] = useState([]);
+  const [selectedSessionId, setSelectedSessionId] = useState(null);
+  const [requests, setRequests] = useState([]);
+  const [joinCode, setJoinCode] = useState("");
+  const [requestType, setRequestType] = useState("PERMISSION");
+  const [requestTitle, setRequestTitle] = useState("Approve Web Session");
+  const [requestPayload, setRequestPayload] = useState(
+    "Allow browser companion to sync workspace permissions"
+  );
+  const [statusMessage, setStatusMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthReady(true);
+      return;
+    }
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!user || !db) {
+      setSessions([]);
+      setSelectedSessionId(null);
+      setRequests([]);
+      return;
+    }
+
+    const q = query(
+      collection(db, "pairing_sessions"),
+      where("memberUids", "array-contains", user.uid)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const next = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort(
+            (a, b) =>
+              (b.updatedAt?.seconds || b.createdAt?.seconds || 0) -
+              (a.updatedAt?.seconds || a.createdAt?.seconds || 0)
+          );
+        setSessions(next);
+        setSelectedSessionId((prev) => {
+          if (prev && next.some((s) => s.id === prev)) return prev;
+          return next.find((s) => s.status !== "closed")?.id || next[0]?.id || null;
+        });
+      },
+      (err) => {
+        setStatusMessage(err.message || "Failed to observe pairing sessions.");
+      }
+    );
+    return () => unsub();
+  }, [user]);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === selectedSessionId) || null,
+    [sessions, selectedSessionId]
+  );
+
+  useEffect(() => {
+    if (!user || !db || !activeSession?.id) {
+      setRequests([]);
+      return;
+    }
+    const q = query(
+      collection(db, "pairing_sessions", activeSession.id, "sync_requests"),
+      where("memberUids", "array-contains", user.uid)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const next = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setRequests(next);
+      },
+      (err) => {
+        setStatusMessage(err.message || "Failed to stream live sync requests.");
+      }
+    );
+    return () => unsub();
+  }, [user, activeSession?.id]);
+
+  async function handleHostSession() {
+    if (!user) return;
+    setBusy(true);
+    setStatusMessage("");
+    try {
+      let code = "";
+      for (let i = 0; i < 6; i++) {
+        const candidate = String(Math.floor(100000 + Math.random() * 900000));
+        const existing = await getDoc(doc(db, "pairing_sessions", candidate));
+        if (!existing.exists()) {
+          code = candidate;
+          break;
+        }
+      }
+      if (!code) throw new Error("Could not allocate a unique sync code.");
+
+      const expiresAt = Timestamp.fromDate(new Date(Date.now() + 15 * 60 * 1000));
+      await setDoc(doc(db, "pairing_sessions", code), {
+        syncCode: code,
+        hostUid: user.uid,
+        hostDeviceId: identity.deviceId,
+        hostDeviceName: identity.deviceName,
+        memberUids: [user.uid],
+        status: "waiting",
+        expiresAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setSelectedSessionId(code);
+      setStatusMessage(`Session ${code} created. Scan QR or enter code on Android.`);
+    } catch (err) {
+      setStatusMessage(err.message || "Failed to create session.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleJoinSession(e) {
+    e.preventDefault();
+    if (!user) return;
+    const code = parseSyncCode(joinCode);
+    if (code.length < 4) {
+      setStatusMessage("Enter a valid 4–12 character sync code.");
+      return;
+    }
+    setBusy(true);
+    setStatusMessage("");
+    try {
+      const ref = doc(db, "pairing_sessions", code);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        throw new Error(`No active session found for code ${code}.`);
+      }
+      const data = snap.data();
+      if (data.status === "closed") {
+        throw new Error("This session has already been closed.");
+      }
+      if (
+        data.status === "waiting" &&
+        typeof data.expiresAt?.toMillis === "function" &&
+        data.expiresAt.toMillis() <= Date.now()
+      ) {
+        throw new Error("This pairing session has expired.");
+      }
+      if (data.status === "paired") {
+        if (data.memberUids?.includes(user.uid)) {
+          setSelectedSessionId(code);
+          setJoinCode("");
+          setStatusMessage(`Connected to paired session ${code}.`);
+          return;
+        }
+        throw new Error("Session is already paired with another account.");
+      }
+
+      const updatePayload = {
+        peerDeviceId: identity.deviceId,
+        peerDeviceName: identity.deviceName,
+        status: "paired",
+        updatedAt: serverTimestamp(),
+      };
+      if (!data.memberUids?.includes(user.uid)) {
+        updatePayload.memberUids = [...(data.memberUids || []), user.uid];
+      }
+      await updateDoc(ref, updatePayload);
+      setSelectedSessionId(code);
+      setJoinCode("");
+      setStatusMessage(`Paired with ${data.hostDeviceName} on session ${code}!`);
+    } catch (err) {
+      setStatusMessage(err.message || "Failed to join session.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSendRequest(e) {
+    e.preventDefault();
+    if (!user || !activeSession) return;
+    const title = requestTitle.trim().slice(0, 100);
+    const payload = requestPayload.trim().slice(0, 1000);
+    if (!title) return;
+
+    setBusy(true);
+    try {
+      const sessionSnap = await getDoc(doc(db, "pairing_sessions", activeSession.id));
+      const live = sessionSnap.data();
+      if (!live || live.status === "closed") {
+        throw new Error("Session is closed.");
+      }
+      await addDoc(collection(db, "pairing_sessions", activeSession.id, "sync_requests"), {
+        sessionId: activeSession.id,
+        senderUid: user.uid,
+        senderDeviceId: identity.deviceId,
+        senderDeviceName: identity.deviceName,
+        memberUids: live.memberUids,
+        requestType,
+        title,
+        payload,
+        status: "pending",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setStatusMessage(`Dispatched "${title}" to session ${activeSession.syncCode}.`);
+    } catch (err) {
+      setStatusMessage(err.message || "Failed to send request.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRespond(req, accept) {
+    if (!user || !activeSession) return;
+    setBusy(true);
+    try {
+      await updateDoc(
+        doc(db, "pairing_sessions", activeSession.id, "sync_requests", req.id),
+        {
+          status: accept ? "accepted" : "rejected",
+          respondedByDeviceId: identity.deviceId,
+          responseNote: accept ? "Approved from browser" : "Declined from browser",
+          updatedAt: serverTimestamp(),
+        }
+      );
+      setStatusMessage(
+        accept ? `Accepted "${req.title}"` : `Declined "${req.title}"`
+      );
+    } catch (err) {
+      setStatusMessage(err.message || "Failed to update request.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCloseSession() {
+    if (!user || !db || !activeSession || activeSession.status === "closed") return;
+    setBusy(true);
+    try {
+      await updateDoc(doc(db, "pairing_sessions", activeSession.id), {
+        status: "closed",
+        updatedAt: serverTimestamp(),
+      });
+      setStatusMessage(`Closed session ${activeSession.syncCode}.`);
+    } catch (err) {
+      setStatusMessage(err.message || "Failed to close session.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!isFirebaseConfigured) {
+    return (
+      <div className="shell">
+        <div className="card">
+          <h2>Firebase Web Config Required</h2>
+          <p className="muted">
+            Copy <code>web/.env.example</code> to <code>web/.env.local</code> and add your
+            Firebase Web App API key and App ID from Firebase Console.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <div className="shell">
+        <p className="muted">Initializing PairSync Web Companion...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="shell">
+        <div className="card" style={{ maxWidth: 480, margin: "64px auto" }}>
+          <div className="brand" style={{ marginBottom: 16 }}>
+            <div className="brand-badge">
+              <Zap size={22} />
+            </div>
+            <div>
+              <h2 style={{ margin: 0 }}>PairSync Web Companion</h2>
+              <div className="muted">Accept mobile pairing requests in real time</div>
+            </div>
+          </div>
+          <p className="muted" style={{ marginBottom: 20 }}>
+            Sign in with Google to connect to the same Firestore sync bridge as your Android
+            app while keeping an anonymous browser Device UUID.
+          </p>
+          <button
+            className="btn-primary"
+            style={{ width: "100%" }}
+            onClick={() => signInWithPopup(auth, googleProvider)}
+          >
+            Sign in with Google
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-badge">
+            <Zap size={22} />
+          </div>
+          <div>
+            <h1 style={{ margin: 0, fontSize: "1.4rem" }}>PairSync Web Companion</h1>
+            <div className="muted mono">
+              UUID: {identity.deviceId.slice(0, 8).toUpperCase()} · {identity.deviceName}
+            </div>
+          </div>
+        </div>
+        <div className="row">
+          <span className="muted">{user.email}</span>
+          <button className="btn-ghost" onClick={() => signOut(auth)}>
+            <LogOut size={16} /> Sign Out
+          </button>
+        </div>
+      </header>
+
+      {statusMessage && <div className="banner">{statusMessage}</div>}
+
+      <div className="grid">
+        {/* Left Column: Pairing Controls & Browser Identity */}
+        <div className="stack">
+          <section className="card stack">
+            <div className="between">
+              <h2 style={{ margin: 0, fontSize: "1.1rem" }} className="row">
+                <QrCode size={18} color="#22d3ee" /> Host or Join Session
+              </h2>
+              <button className="btn-primary" disabled={busy} onClick={handleHostSession}>
+                Generate Code &amp; QR
+              </button>
+            </div>
+
+            {sessions.filter((s) => s.status !== "closed").length > 1 && (
+              <div className="row" style={{ flexWrap: "wrap" }}>
+                {sessions
+                  .filter((s) => s.status !== "closed")
+                  .map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={s.id === activeSession?.id ? "btn-primary" : "btn-ghost"}
+                      style={{ padding: "6px 12px", fontSize: "0.82rem" }}
+                      onClick={() => setSelectedSessionId(s.id)}
+                    >
+                      #{s.syncCode}
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {activeSession && activeSession.status !== "closed" && (
+              <div className="subcard stack" style={{ alignItems: "center", textAlign: "center" }}>
+                <div className="between" style={{ width: "100%" }}>
+                  <span
+                    className={`pill ${
+                      activeSession.status === "paired" ? "pill-paired" : "pill-waiting"
+                    }`}
+                  >
+                    {activeSession.status === "paired"
+                      ? `PAIRED · ${activeSession.peerDeviceName || activeSession.hostDeviceName}`
+                      : "WAITING FOR DEVICE"}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-danger-outline"
+                    style={{ padding: "6px 10px", fontSize: "0.78rem" }}
+                    disabled={busy}
+                    onClick={handleCloseSession}
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="qr-wrap">
+                  <QRCodeSVG
+                    value={`pairsync://join/${activeSession.syncCode}?host=${activeSession.hostDeviceId.slice(
+                      0,
+                      8
+                    )}`}
+                    size={164}
+                  />
+                </div>
+                <div className="mono" style={{ fontSize: "1.6rem", color: "#22d3ee" }}>
+                  {activeSession.syncCode}
+                </div>
+              </div>
+            )}
+
+            <form className="stack" onSubmit={handleJoinSession}>
+              <label>
+                <span className="muted">Enter 6-Digit Sync Code from Android</span>
+                <input
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  placeholder="e.g. 789241"
+                  maxLength={12}
+                />
+              </label>
+              <button className="btn-mint" type="submit" disabled={busy || joinCode.trim().length < 4}>
+                <Link2 size={16} /> Pair Browser Session
+              </button>
+            </form>
+          </section>
+
+          <section className="card stack">
+            <h2 style={{ margin: 0, fontSize: "1.1rem" }} className="row">
+              <Fingerprint size={18} color="#34d399" /> Browser Anonymous Identity
+            </h2>
+            <div className="subcard mono" style={{ fontSize: "0.82rem", wordBreak: "break-all" }}>
+              {identity.deviceId}
+            </div>
+            <div className="row">
+              <input
+                value={identity.deviceName}
+                onChange={(e) => {
+                  const name = updateWebDeviceName(e.target.value);
+                  setIdentity((prev) => ({ ...prev, deviceName: name }));
+                }}
+                placeholder="Browser alias"
+              />
+              <button
+                className="btn-ghost"
+                type="button"
+                onClick={() => {
+                  const nextId = rotateWebDeviceId();
+                  setIdentity((prev) => ({ ...prev, deviceId: nextId }));
+                  setStatusMessage(`Rotated browser UUID to ${nextId.slice(0, 8).toUpperCase()}`);
+                }}
+              >
+                <RefreshCw size={16} /> Rotate
+              </button>
+            </div>
+          </section>
+        </div>
+
+        {/* Right Column: Real-Time Permission & Request Approval Stream */}
+        <div className="stack">
+          <section className="card stack">
+            <h2 style={{ margin: 0, fontSize: "1.1rem" }} className="row">
+              <Send size={18} color="#22d3ee" /> Dispatch Sync Request
+            </h2>
+            <form className="stack" onSubmit={handleSendRequest}>
+              <select value={requestType} onChange={(e) => setRequestType(e.target.value)}>
+                <option value="PERMISSION">PERMISSION</option>
+                <option value="DATA_SYNC">DATA_SYNC</option>
+                <option value="ACTION_TRIGGER">ACTION_TRIGGER</option>
+              </select>
+              <input
+                value={requestTitle}
+                onChange={(e) => setRequestTitle(e.target.value)}
+                placeholder="Request title"
+                maxLength={100}
+              />
+              <textarea
+                rows={2}
+                value={requestPayload}
+                onChange={(e) => setRequestPayload(e.target.value)}
+                placeholder="Permission scope or data payload"
+                maxLength={1000}
+              />
+              <button
+                className="btn-primary"
+                type="submit"
+                disabled={busy || !activeSession || activeSession.status === "closed"}
+              >
+                <Send size={16} /> Send to Paired Device
+              </button>
+            </form>
+          </section>
+
+          <section className="card stack">
+            <div className="between">
+              <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Live Request &amp; Approval Stream</h2>
+              {activeSession && (
+                <span className="muted mono">Session {activeSession.syncCode}</span>
+              )}
+            </div>
+
+            {requests.length === 0 ? (
+              <div className="subcard muted">
+                No sync requests yet. Pair with your Android device and send a request to accept or
+                decline it instantaneously.
+              </div>
+            ) : (
+              requests.map((req) => (
+                <div key={req.id} className="subcard stack">
+                  <div className="between">
+                    <span className="pill pill-waiting">{req.requestType}</span>
+                    <span className="muted mono">
+                      {req.senderDeviceId === identity.deviceId
+                        ? "This browser"
+                        : req.senderDeviceName}
+                    </span>
+                  </div>
+                  <strong>{req.title}</strong>
+                  {req.payload && <div className="muted">{req.payload}</div>}
+
+                  {req.status === "pending" ? (
+                    <div className="row">
+                      <button
+                        className="btn-mint"
+                        style={{ flex: 1 }}
+                        disabled={busy}
+                        onClick={() => handleRespond(req, true)}
+                      >
+                        <CheckCircle2 size={16} /> Accept
+                      </button>
+                      <button
+                        className="btn-danger-outline"
+                        style={{ flex: 1 }}
+                        disabled={busy}
+                        onClick={() => handleRespond(req, false)}
+                      >
+                        <XCircle size={16} /> Decline
+                      </button>
+                    </div>
+                  ) : (
+                    <span
+                      className={`pill ${
+                        req.status === "accepted" ? "pill-paired" : "pill-rejected"
+                      }`}
+                    >
+                      {req.status.toUpperCase()} BY{" "}
+                      {req.respondedByDeviceId?.slice(0, 6).toUpperCase() || "PEER"}
+                    </span>
+                  )}
+                </div>
+              ))
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

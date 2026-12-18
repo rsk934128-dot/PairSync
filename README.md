@@ -177,3 +177,34 @@ The included `.github/workflows/release.yml` workflow automates testing, buildin
    - `KEY_PASSWORD` — Upload key (`upload` alias) password
 
 When configured, each GitHub Release includes `PairSync-<tag>-release.apk`, `PairSync-<tag>-debug.apk`, and `SHA256SUMS.txt`.
+
+---
+
+## Companion Web App (`/web`)
+
+The `/web` directory provides a standalone **React.js + Vite** browser companion connected to the same Firebase project and Firestore database so you can host QR sessions, join via 6-digit sync codes, and accept or decline mobile pairing & permission requests directly from a desktop browser.
+
+```text
+web/
+├── .env.example              # Pre-configured projectId & named Firestore DB ID
+├── index.html
+├── package.json              # React 18, Firebase Web SDK v11, qrcode.react, Lucide
+├── vite.config.js
+└── src/
+    ├── firebase.js           # Auth + named Firestore instance initialization
+    ├── App.jsx               # QR hosting, code pairing, request composer & Accept/Decline
+    ├── styles.css            # Midnight dark + cyan/mint companion styling
+    └── utils/
+        └── deviceIdentity.js # localStorage-persisted anonymous browser UUID v4
+```
+
+### Run the Web Companion Locally
+
+```bash
+cd web
+cp .env.example .env.local
+# Add VITE_FIREBASE_API_KEY and VITE_FIREBASE_APP_ID from Firebase Console -> Web App
+npm install
+npm run dev
+```
+

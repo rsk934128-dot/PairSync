@@ -74,6 +74,7 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="$PWD/my-upload-key.jks"
             ./gradlew :app:assembleRelease
+            rm -f my-upload-key.jks
             echo "has_release=true" >> "$GITHUB_OUTPUT"
           else
             echo "Release keystore secrets not set; skipping release APK signing."
