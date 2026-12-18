@@ -171,7 +171,8 @@ The included `.github/workflows/release.yml` workflow automates testing, buildin
    git push origin v1.0.0
    ```
 2. **Release Manually:** Go to **Actions → Release PairSync APK → Run workflow** and specify a version tag (e.g., `v1.0.0`).
-3. **Signed Release APKs (Optional):** Configure these repository secrets under **Settings → Secrets and variables → Actions**:
+3. **Signed Release APKs & Firebase CI Config (Optional):** Configure these repository secrets under **Settings → Secrets and variables → Actions**:
+   - `GOOGLE_SERVICES_JSON` — Contents (or Base64) of `app/google-services.json` so CI APKs include Firebase & Google Sign-In
    - `KEYSTORE_BASE64` — Base64-encoded `.jks` release keystore
    - `STORE_PASSWORD` — Keystore password
    - `KEY_PASSWORD` — Upload key (`upload` alias) password
