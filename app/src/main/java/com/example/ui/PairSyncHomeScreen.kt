@@ -64,7 +64,11 @@ import com.example.auth.signOut
 import com.example.data.local.ConnectionBannerState
 import com.example.data.local.observeNetworkConnectivity
 import com.example.data.local.resolveConnectionTransition
+import com.example.data.model.DeviceIdentity
+import com.example.data.model.PairingSession
+import com.example.data.model.SyncRequest
 import com.example.data.model.SyncRequestType
+import com.example.data.model.UiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -98,6 +102,9 @@ fun PairSyncHomeScreen(
     var lastObservedSessionId by remember { mutableStateOf<String?>(null) }
     var lastObservedStatus by remember { mutableStateOf<String?>(null) }
     var celebratedSession by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var promptedHardwareIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingHardwarePrompt by remember { mutableStateOf<Pair<SyncRequest, RemoteHardwareAction>?>(null) }
+    var activeHardwareSession by remember { mutableStateOf<Pair<SyncRequest, RemoteHardwareAction>?>(null) }
 
     val connectivityFlow = remember(context) { observeNetworkConnectivity(context) }
     val isOnline by connectivityFlow.collectAsStateWithLifecycle(initialValue = true)
@@ -151,6 +158,65 @@ fun PairSyncHomeScreen(
             currentTab = PairSyncTab.LIVE_SYNC
         }
     )
+
+    LaunchedEffect(requestsState, identity.deviceId) {
+        val requests = (requestsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val incoming = requests.firstOrNull { req ->
+            req.status == "pending" &&
+                req.senderDeviceId != identity.deviceId &&
+                req.id !in promptedHardwareIds &&
+                parseRemoteHardwareAction(req) != null
+        }
+        if (incoming != null && pendingHardwarePrompt == null && activeHardwareSession == null) {
+            val action = parseRemoteHardwareAction(incoming) ?: return@LaunchedEffect
+            promptedHardwareIds = promptedHardwareIds + incoming.id
+            pendingHardwarePrompt = incoming to action
+        }
+    }
+
+    pendingHardwarePrompt?.let { (req, action) ->
+        IncomingRemoteHardwarePrompt(
+            request = req,
+            action = action,
+            onApproveAndOpen = {
+                pendingHardwarePrompt = null
+                val note = if (action == RemoteHardwareAction.MICROPHONE) {
+                    "Microphone monitor opened on ${identity.deviceName}"
+                } else {
+                    "${action.label} preview opened on ${identity.deviceName}"
+                }
+                viewModel.respondToRequest(req, accept = true, note = note)
+                activeHardwareSession = req to action
+            },
+            onDecline = {
+                pendingHardwarePrompt = null
+                viewModel.respondToRequest(
+                    req,
+                    accept = false,
+                    note = "Declined on ${identity.deviceName}"
+                )
+            }
+        )
+    }
+
+    activeHardwareSession?.let { (req, action) ->
+        when (action) {
+            RemoteHardwareAction.CAMERA_BACK,
+            RemoteHardwareAction.CAMERA_FRONT -> {
+                RemoteCameraPreviewDialog(
+                    initialFrontLens = action == RemoteHardwareAction.CAMERA_FRONT,
+                    requesterName = req.senderDeviceName,
+                    onDismiss = { activeHardwareSession = null }
+                )
+            }
+            RemoteHardwareAction.MICROPHONE -> {
+                RemoteMicrophoneMonitorDialog(
+                    requesterName = req.senderDeviceName,
+                    onDismiss = { activeHardwareSession = null }
+                )
+            }
+        }
+    }
 
     if (showQrScanner) {
         QrScannerDialog(
@@ -318,7 +384,22 @@ fun PairSyncHomeScreen(
                                     viewModel.sendSyncRequest(type, title, payload)
                                 },
                                 onRespondRequest = { req, accept ->
-                                    viewModel.respondToRequest(req, accept)
+                                    val action = parseRemoteHardwareAction(req)
+                                    val note = if (action != null && accept) {
+                                        if (action == RemoteHardwareAction.MICROPHONE) {
+                                            "Microphone monitor opened on ${identity.deviceName}"
+                                        } else {
+                                            "${action.label} preview opened on ${identity.deviceName}"
+                                        }
+                                    } else if (action != null) {
+                                        "Declined on ${identity.deviceName}"
+                                    } else {
+                                        null
+                                    }
+                                    viewModel.respondToRequest(req, accept, note)
+                                    if (accept && action != null) {
+                                        activeHardwareSession = req to action
+                                    }
                                 },
                                 onCloseSession = { sid -> viewModel.closeSession(sid) },
                                 onNavigateToPair = { currentTab = PairSyncTab.PAIR }

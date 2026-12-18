@@ -21,10 +21,12 @@ import {
 } from "firebase/firestore";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  Camera,
   CheckCircle2,
   Fingerprint,
   Link2,
   LogOut,
+  Mic,
   QrCode,
   RefreshCw,
   Send,
@@ -77,6 +79,7 @@ export default function App() {
   const [webAppId, setWebAppId] = useState("");
   const [configError, setConfigError] = useState("");
   const [authError, setAuthError] = useState("");
+  const [cameraLens, setCameraLens] = useState("back");
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -257,13 +260,8 @@ export default function App() {
     }
   }
 
-  async function handleSendRequest(e) {
-    e.preventDefault();
+  async function dispatchSyncRequest({ type, title, payload }) {
     if (!user || !activeSession) return;
-    const title = requestTitle.trim().slice(0, 100);
-    const payload = requestPayload.trim().slice(0, 1000);
-    if (!title) return;
-
     setBusy(true);
     try {
       const sessionSnap = await getDoc(doc(db, "pairing_sessions", activeSession.id));
@@ -277,7 +275,7 @@ export default function App() {
         senderDeviceId: identity.deviceId,
         senderDeviceName: identity.deviceName,
         memberUids: live.memberUids,
-        requestType,
+        requestType: type,
         title,
         payload,
         status: "pending",
@@ -289,6 +287,31 @@ export default function App() {
       setStatusMessage(err.message || "Failed to send request.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleSendRequest(e) {
+    e.preventDefault();
+    const title = requestTitle.trim().slice(0, 100);
+    const payload = requestPayload.trim().slice(0, 1000);
+    if (!title) return;
+    await dispatchSyncRequest({ type: requestType, title, payload });
+  }
+
+  async function handleRemoteHardwareTrigger(kind) {
+    if (kind === "camera") {
+      const lens = cameraLens === "front" ? "front" : "back";
+      await dispatchSyncRequest({
+        type: "ACTION_TRIGGER",
+        title: `Open Remote ${lens === "front" ? "Front" : "Back"} Camera`,
+        payload: `ACTION:OPEN_CAMERA|lens=${lens}`,
+      });
+    } else {
+      await dispatchSyncRequest({
+        type: "ACTION_TRIGGER",
+        title: "Open Remote Microphone",
+        payload: "ACTION:OPEN_MIC|mode=monitor",
+      });
     }
   }
 
@@ -682,8 +705,48 @@ VITE_FIRESTORE_DATABASE_ID=${DEFAULT_DATABASE_ID}`}
           </section>
         </div>
 
-        {/* Right Column: Real-Time Permission & Request Approval Stream */}
+        {/* Right Column: Remote Hardware, Composer & Approval Stream */}
         <div className="stack">
+          <section className="card stack">
+            <div className="between">
+              <h2 style={{ margin: 0, fontSize: "1.1rem" }} className="row">
+                <Camera size={18} color="#34d399" /> Remote Mobile Hardware
+              </h2>
+              <select
+                value={cameraLens}
+                onChange={(e) => setCameraLens(e.target.value)}
+                style={{ width: "auto", marginTop: 0, padding: "6px 10px", fontSize: "0.82rem" }}
+              >
+                <option value="back">Back Camera</option>
+                <option value="front">Front Camera</option>
+              </select>
+            </div>
+            <p className="muted" style={{ margin: 0 }}>
+              Send a consent-gated hardware trigger to your paired Android device to open its live
+              camera viewfinder or microphone monitor.
+            </p>
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ flex: 1, minWidth: 160 }}
+                disabled={busy || !activeSession || activeSession.status === "closed"}
+                onClick={() => handleRemoteHardwareTrigger("camera")}
+              >
+                <Camera size={16} /> Open Mobile Camera
+              </button>
+              <button
+                type="button"
+                className="btn-mint"
+                style={{ flex: 1, minWidth: 160 }}
+                disabled={busy || !activeSession || activeSession.status === "closed"}
+                onClick={() => handleRemoteHardwareTrigger("mic")}
+              >
+                <Mic size={16} /> Open Mobile Mic
+              </button>
+            </div>
+          </section>
+
           <section className="card stack">
             <h2 style={{ margin: 0, fontSize: "1.1rem" }} className="row">
               <Send size={18} color="#22d3ee" /> Dispatch Sync Request
@@ -764,14 +827,21 @@ VITE_FIRESTORE_DATABASE_ID=${DEFAULT_DATABASE_ID}`}
                       </button>
                     </div>
                   ) : (
-                    <span
-                      className={`pill ${
-                        req.status === "accepted" ? "pill-paired" : "pill-rejected"
-                      }`}
-                    >
-                      {req.status.toUpperCase()} BY{" "}
-                      {req.respondedByDeviceId?.slice(0, 6).toUpperCase() || "PEER"}
-                    </span>
+                    <div className="stack" style={{ gap: 6 }}>
+                      <span
+                        className={`pill ${
+                          req.status === "accepted" ? "pill-paired" : "pill-rejected"
+                        }`}
+                      >
+                        {req.status.toUpperCase()} BY{" "}
+                        {req.respondedByDeviceId?.slice(0, 6).toUpperCase() || "PEER"}
+                      </span>
+                      {req.responseNote && (
+                        <div className="muted" style={{ fontSize: "0.84rem" }}>
+                          {req.responseNote}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               ))

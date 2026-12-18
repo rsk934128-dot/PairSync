@@ -85,4 +85,33 @@ class PairSyncLogicTest {
         assertEquals(ConnectionBannerState.RECONNECTED, resolveConnectionTransition(false, true))
         assertEquals(ConnectionBannerState.NONE, resolveConnectionTransition(true, true))
     }
+
+    @Test
+    fun `parseRemoteHardwareAction detects camera lens and microphone triggers`() {
+        val backCam = com.example.data.model.SyncRequest(
+            requestType = SyncRequestType.ACTION_TRIGGER.name,
+            title = "Open Remote Camera",
+            payload = "ACTION:OPEN_CAMERA|lens=back"
+        )
+        val frontCam = com.example.data.model.SyncRequest(
+            requestType = SyncRequestType.ACTION_TRIGGER.name,
+            title = "Open Remote Camera",
+            payload = "ACTION:OPEN_CAMERA|lens=front"
+        )
+        val mic = com.example.data.model.SyncRequest(
+            requestType = SyncRequestType.ACTION_TRIGGER.name,
+            title = "Open Remote Microphone",
+            payload = "ACTION:OPEN_MIC|mode=monitor"
+        )
+        val nonAction = com.example.data.model.SyncRequest(
+            requestType = SyncRequestType.PERMISSION.name,
+            title = "Open Camera",
+            payload = "ACTION:OPEN_CAMERA"
+        )
+
+        assertEquals(com.example.ui.RemoteHardwareAction.CAMERA_BACK, com.example.ui.parseRemoteHardwareAction(backCam))
+        assertEquals(com.example.ui.RemoteHardwareAction.CAMERA_FRONT, com.example.ui.parseRemoteHardwareAction(frontCam))
+        assertEquals(com.example.ui.RemoteHardwareAction.MICROPHONE, com.example.ui.parseRemoteHardwareAction(mic))
+        assertNull(com.example.ui.parseRemoteHardwareAction(nonAction))
+    }
 }

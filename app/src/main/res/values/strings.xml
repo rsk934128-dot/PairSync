@@ -20,4 +20,8 @@
     <string name="decline_cta">Decline</string>
     <string name="end_session_cta">End Session</string>
     <string name="regenerate_uuid_cta">Regenerate Device UUID</string>
+    <string name="mic_permission_needed">Microphone permission is required to open the live audio monitor requested by your paired device.</string>
+    <string name="grant_mic_cta">Allow Microphone</string>
+    <string name="remote_camera_title">Remote Camera Active</string>
+    <string name="remote_mic_title">Remote Microphone Active</string>
 </resources>

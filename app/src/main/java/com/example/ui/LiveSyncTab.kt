@@ -496,6 +496,13 @@ private fun SyncRequestCard(
                     },
                     isPositive = accepted
                 )
+                if (!request.responseNote.isNullOrBlank()) {
+                    Text(
+                        text = request.responseNote.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
