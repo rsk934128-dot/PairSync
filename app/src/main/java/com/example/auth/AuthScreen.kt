@@ -254,7 +254,10 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                                             isLoading = false
                                             errorMessage = msg
                                         },
-                                        scope = scope
+                                        scope = scope,
+                                        onAuthCancelled = {
+                                            isLoading = false
+                                        }
                                     )
                                 },
                                 enabled = !isLoading,
