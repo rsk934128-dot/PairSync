@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { onAuthStateChanged, signInWithPopup, signOut } from "firebase/auth";
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from "firebase/auth";
 import {
   addDoc,
   collection,
@@ -70,12 +76,22 @@ export default function App() {
   const [webApiKey, setWebApiKey] = useState("");
   const [webAppId, setWebAppId] = useState("");
   const [configError, setConfigError] = useState("");
+  const [authError, setAuthError] = useState("");
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setAuthReady(true);
       return;
     }
+    getRedirectResult(auth).catch((err) => {
+      if (err?.code === "auth/unauthorized-domain") {
+        setAuthError(
+          `Domain "${window.location.hostname}" is not authorized. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (err?.message) {
+        setAuthError(err.message);
+      }
+    });
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -408,11 +424,53 @@ VITE_FIRESTORE_DATABASE_ID=${DEFAULT_DATABASE_ID}`}
     );
   }
 
+  async function handleWebGoogleSignIn(forceRedirect = false) {
+    if (!auth || !googleProvider) return;
+    setAuthError("");
+    setBusy(true);
+    try {
+      if (forceRedirect) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code = err?.code || "";
+      if (
+        code === "auth/popup-blocked" ||
+        code === "auth/operation-not-supported-in-this-environment"
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(redirectErr?.message || "Google Redirect Sign-In failed.");
+        }
+      } else if (code === "auth/unauthorized-domain") {
+        setAuthError(
+          `Domain "${window.location.hostname}" is not authorized in Firebase. Add "${window.location.hostname}" under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (code === "auth/invalid-api-key") {
+        setAuthError(
+          "Invalid Firebase Web API key. Check VITE_FIREBASE_API_KEY or reset your browser config below."
+        );
+      } else if (code !== "auth/popup-closed-by-user") {
+        setAuthError(err?.message || "Google Sign-In failed.");
+      } else {
+        setAuthError(
+          "Sign-in popup was closed before completing. Try \"Redirect Sign-In\" below if using a mobile browser."
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!user) {
     return (
       <div className="shell">
-        <div className="card" style={{ maxWidth: 480, margin: "64px auto" }}>
-          <div className="brand" style={{ marginBottom: 16 }}>
+        <div className="card stack" style={{ maxWidth: 480, margin: "64px auto" }}>
+          <div className="brand">
             <div className="brand-badge">
               <Zap size={22} />
             </div>
@@ -421,17 +479,54 @@ VITE_FIRESTORE_DATABASE_ID=${DEFAULT_DATABASE_ID}`}
               <div className="muted">Accept mobile pairing requests in real time</div>
             </div>
           </div>
-          <p className="muted" style={{ marginBottom: 20 }}>
+          <p className="muted" style={{ margin: 0 }}>
             Sign in with Google to connect to the same Firestore sync bridge as your Android
             app while keeping an anonymous browser Device UUID.
           </p>
+
+          {authError && (
+            <div
+              className="subcard"
+              style={{
+                borderColor: "rgba(251, 113, 133, 0.6)",
+                color: "#fda4af",
+                fontSize: "0.88rem",
+              }}
+            >
+              {authError}
+            </div>
+          )}
+
           <button
             className="btn-primary"
             style={{ width: "100%" }}
-            onClick={() => signInWithPopup(auth, googleProvider)}
+            disabled={busy}
+            onClick={() => handleWebGoogleSignIn(false)}
           >
-            Sign in with Google
+            {busy ? "Signing in..." : "Sign in with Google"}
           </button>
+
+          <button
+            className="btn-ghost"
+            style={{ width: "100%" }}
+            disabled={busy}
+            onClick={() => handleWebGoogleSignIn(true)}
+          >
+            Use Redirect Sign-In (Mobile / Popup Blocked)
+          </button>
+
+          {isUsingLocalFirebaseConfig && (
+            <button
+              className="btn-danger-outline"
+              style={{ width: "100%" }}
+              onClick={() => {
+                clearLocalFirebaseConfig();
+                window.location.reload();
+              }}
+            >
+              Reset Saved Firebase Web Config
+            </button>
+          )}
         </div>
       </div>
     );
