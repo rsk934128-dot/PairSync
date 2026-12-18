@@ -35,7 +35,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -66,6 +69,7 @@ class MainActivity : ComponentActivity() {
 @androidx.compose.runtime.Composable
 fun PairSyncAppContent() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isFirebaseReady = remember(context) {
         FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
     }
@@ -77,12 +81,21 @@ fun PairSyncAppContent() {
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
         }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                currentUser = Firebase.auth.currentUser
+            }
+        }
         Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            Firebase.auth.removeAuthStateListener(listener)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        }
     }
 
     val user = currentUser
