@@ -1,14 +1,24 @@
 <div align="center">
-  <img src="docs/images/app_icon.jpg" alt="PairSync Logo" width="112" style="border-radius: 24px;" />
+  <img src="docs/images/app_icon.jpg" alt="PairSync Logo" width="116" style="border-radius: 26px;" />
   <h1>PairSync</h1>
   <p>
     <strong>Anonymous Multi-Device Session Pairing &amp; Real-Time Request Sync for Android</strong>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Platform-Android%20(API%2024%2B)-22D3EE?style=flat-square&logo=android&logoColor=white" alt="Platform Android" />
+    <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
     <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-34D399?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
-    <img src="https://img.shields.io/badge/Sync-Firebase%20Firestore-FBBF24?style=flat-square&logo=firebase&logoColor=black" alt="Firebase Firestore" />
-    <img src="https://img.shields.io/badge/Release-GitHub%20Actions%20APK-6366F1?style=flat-square&logo=githubactions&logoColor=white" alt="GitHub Actions APK" />
+    <img src="https://img.shields.io/badge/Backend-Firebase%20Firestore-FBBF24?style=flat-square&logo=firebase&logoColor=black" alt="Firebase Firestore" />
+    <img src="https://img.shields.io/badge/Auth-Credential%20Manager-4285F4?style=flat-square&logo=google&logoColor=white" alt="Google Credential Manager" />
+    <img src="https://img.shields.io/badge/CI%2FCD-GitHub%20Actions%20APK-6366F1?style=flat-square&logo=githubactions&logoColor=white" alt="GitHub Actions APK" />
+  </p>
+  <p>
+    <a href="#features">Features</a> •
+    <a href="#app-showcase">Showcase</a> •
+    <a href="#architecture--sync-flow">Architecture</a> •
+    <a href="#firestore-schema--security">Schema &amp; Security</a> •
+    <a href="#setup--local-build">Setup</a> •
+    <a href="#automated-github-apk-releases">APK Releases</a>
   </p>
 </div>
 
@@ -20,9 +30,9 @@
 
 ## Overview
 
-**PairSync** enables instant multi-device pairing and real-time request approval using persistent **Anonymous Device UUIDs (v4)**, scannable **QR codes**, and **6-digit short sync codes**—without requiring per-session usernames or manual pairing credentials.
+**PairSync** is a modern Android application built with **Kotlin** and **Jetpack Compose (Material Design 3)** for low-friction multi-device session pairing and real-time request synchronization.
 
-Once two devices pair into a session, permission prompts, clipboard/data payloads, and remote action triggers flow across devices in real time with instant **Accept / Decline** resolution.
+Each device generates and persists an **Anonymous Device UUID (v4)** locally, pairs with companion devices using a live scannable **QR code** or **6-digit short sync code**, and exchanges permission prompts, clipboard/data payloads, and remote action triggers with instantaneous **Accept / Decline** resolution over **Firebase Firestore**.
 
 ---
 
@@ -32,11 +42,22 @@ Once two devices pair into a session, permission prompts, clipboard/data payload
   <img src="docs/images/showcase.jpg" alt="PairSync UI Showcase — QR Pairing, Live Approval Stream, and Anonymous Device UUID" width="100%" />
 </p>
 
-| Hub | Capabilities |
+| Screen / Tab | Purpose |
 | :--- | :--- |
-| **Pair Hub** | Generate a live scannable QR code (`pairsync://join/<code>`) and 6-digit sync code with an `MM:SS` expiration countdown bar, or join via manual code entry / CameraX + ML Kit QR scanner. |
-| **Live Sync** | Dispatch `PERMISSION`, `DATA_SYNC`, and `ACTION_TRIGGER` requests and approve or decline incoming requests in real time with spring-animated pairing celebration. |
-| **Identity** | Inspect, copy, rename, or rotate the device's local DataStore-persisted **Anonymous UUID v4** and view synced device nodes. |
+| **Pair Hub** | Host a pairing session with a live QR code (`pairsync://join/<code>`) and 6-digit sync code, watch the `MM:SS` expiry countdown bar, or join via manual code / CameraX + ML Kit QR scanner. |
+| **Live Sync** | Compose and dispatch `PERMISSION`, `DATA_SYNC`, and `ACTION_TRIGGER` requests, respond in real time with **Accept / Decline**, and close active sessions cleanly. |
+| **Identity** | View, copy, rename, or rotate the local DataStore-persisted **Anonymous UUID v4**, monitor synced device nodes, and manage sign-out safely. |
+
+---
+
+## Features
+
+- **Persistent Anonymous Device UUID v4:** Generated automatically on first launch and stored in Jetpack DataStore Preferences (`DeviceIdentityStore`), with one-tap copy, editable device alias, and safe UUID rotation.
+- **Dual Pairing Modes (QR & 6-Digit Code):** Generates high-contrast QR matrices via ZXing (`QRCodeWriter`) alongside a 6-digit short sync code (`789241`), paired with a CameraX + ML Kit Barcode Scanner dialog and manual input fallback.
+- **Live Expiry Countdown & Success Celebration:** Active waiting sessions display a real-time `MM:SS` countdown bar (`15:00` TTL) with color transitions and trigger a spring-animated verification dialog upon pairing.
+- **Real-Time Approval Stream:** Firestore `.snapshots()` listeners stream `SyncRequest` items instantaneously across paired devices, enforcing immutable terminal states (`accepted` / `rejected`).
+- **Offline-to-Online Reconnection Banner:** `ConnectivityManager.NetworkCallback` monitors connectivity changes and displays animated offline and `"Back online — real-time sync resumed"` status banners.
+- **Adaptive Layout & Custom Typography:** Supports `enableEdgeToEdge()`, `WindowInsets.safeDrawing`, phone `NavigationBar` / tablet `NavigationRail`, and locally bundled Google Fonts (`Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono`).
 
 ---
 
@@ -46,43 +67,113 @@ Once two devices pair into a session, permission prompts, clipboard/data payload
   <img src="docs/images/architecture.jpg" alt="PairSync Architecture Flow" width="100%" />
 </p>
 
-1. **Local Anonymous Identity (`DeviceIdentityStore`)** — Generates and persists a `UUID v4` and editable device alias locally via Jetpack DataStore Preferences.
-2. **Ephemeral Session Pairing (`PairSyncRepository`)** — Hosts create a 6-digit session in Firestore with a 15-minute `expiresAt` timestamp and live countdown timer; peers join via CameraX + ML Kit QR scanning or short code entry.
-3. **Real-Time Approval Stream (`Firestore snapshots()`)** — Requests are streamed live and locked upon `accepted` / `rejected` resolution via zero-trust Firestore Security Rules.
-4. **Network Resilience (`NetworkConnectivityMonitor`)** — Uses `ConnectivityManager.NetworkCallback` to display animated offline and `"Back online — real-time sync resumed"` status banners.
+PairSync follows **MVVM + Repository** architecture with unidirectional `StateFlow` pipelines:
+
+```text
+app/src/main/java/com/example/
+├── MainActivity.kt                      # Edge-to-edge host & uid-keyed auth gating
+├── auth/
+│   ├── AuthScreen.kt                    # Onboarding & Google Sign-In UI
+│   └── GoogleAuthHelper.kt              # Credential Manager & NonCancellable sign-out
+├── data/
+│   ├── local/
+│   │   ├── DeviceIdentityStore.kt       # DataStore persistence for UUID v4 & alias
+│   │   └── NetworkConnectivityMonitor.kt# ConnectivityManager callbackFlow monitor
+│   ├── model/
+│   │   └── SyncModels.kt                # @Keep Firestore models & UiState sealed types
+│   └── remote/
+│       ├── FirestoreErrorHandler.kt     # Structured JSON error diagnostics
+│       └── PairSyncRepository.kt        # Firestore queries, pairing, and request mutations
+└── ui/
+    ├── PairSyncViewModel.kt             # Session & live request StateFlow orchestration
+    ├── PairSyncHomeScreen.kt            # Adaptive NavigationBar / NavigationRail shell
+    ├── PairingHubTab.kt                 # Host QR/short code & join card
+    ├── LiveSyncTab.kt                   # Request composer & Accept/Decline stream
+    ├── DeviceIdentityTab.kt             # UUID management & registered device nodes
+    ├── PairingAnimations.kt             # MM:SS countdown bar & spring success dialog
+    ├── QrCodeUtils.kt                   # ZXing QR matrix builder & Compose Canvas view
+    ├── QrScannerDialog.kt               # CameraX + ML Kit QR barcode scanner
+    └── theme/                           # Material 3 ColorScheme, Typography, Shapes
+```
+
+---
+
+## Firestore Schema & Security
+
+All collections are protected by zero-trust rules in `firestore.rules` (mirrored in `firebase-blueprint.json`):
+
+| Collection Path | Purpose | Access & Integrity Guarantees |
+| :--- | :--- | :--- |
+| `/pairing_sessions/{sessionId}` | Ephemeral 6-digit pairing rooms (`waiting`, `paired`, `closed`) | `list` restricted to `memberUids`; `get` for members or active non-expired waiting codes; terminal `closed` lock. |
+| `/pairing_sessions/{sessionId}/sync_requests/{requestId}` | Cross-device permission, data, and action requests | Denormalized `memberUids`; `pending` → `accepted` / `rejected` one-way transition lock; server timestamps enforced. |
+| `/users/{userId}/device_nodes/{deviceId}` | Per-user registry of anonymous device UUIDs | Strictly isolated to `request.auth.uid == userId` with immutable `createdAt` and `deviceId`. |
 
 ---
 
 ## Tech Stack
 
-- **Language & Concurrency:** Kotlin, Coroutines, `StateFlow`, `callbackFlow`
-- **UI & Design:** Jetpack Compose, Material Design 3, Custom Bundled Typography (`Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono`)
-- **QR & Camera:** ZXing Core (`QRCodeWriter`), CameraX, ML Kit Barcode Scanning
-- **Cloud & Auth:** Firebase Firestore (Enterprise named database), Firebase Auth + Jetpack Credential Manager (Google Sign-In)
-- **Persistence:** Jetpack DataStore Preferences
+| Layer | Technologies |
+| :--- | :--- |
+| **Language & Async** | Kotlin, Coroutines, Flow (`StateFlow`, `callbackFlow`) |
+| **UI Framework** | Jetpack Compose, Material Design 3, Custom Adaptive Layouts |
+| **Typography & Icons** | Space Grotesk, Plus Jakarta Sans, JetBrains Mono, Material Symbols Extended |
+| **QR & Camera** | ZXing Core `3.5.3`, CameraX `1.5.0`, ML Kit Barcode Scanning `17.3.0` |
+| **Cloud & Auth** | Firebase Firestore (Named Enterprise DB), Firebase Auth, Jetpack Credential Manager |
+| **Local Storage** | Jetpack DataStore Preferences |
+
+---
+
+## Setup & Local Build
+
+### Prerequisites
+
+- Android Studio (Koala / Ladybug or newer) with **JDK 17** and **Android SDK 37** (`minSdk = 24`)
+- A provisioned Firebase project with **Firestore** and **Google Sign-In** enabled (`app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml`)
+
+### Local Commands
+
+1. **Clone the repository:**
+   ```bash
+   git clone <your-repo-url>
+   cd PairSync
+   ```
+
+2. **Prepare the debug keystore (if not already present):**
+   ```bash
+   base64 -d debug.keystore.base64 > debug.keystore
+   ```
+   > Ensure your debug SHA-1/SHA-256 fingerprints are registered in Firebase Console so Jetpack Credential Manager Google Sign-In succeeds.
+
+3. **Run unit tests:**
+   ```bash
+   ./gradlew :app:testDebugUnitTest --tests "com.example.PairSyncLogicTest"
+   ```
+
+4. **Build a Debug APK:**
+   ```bash
+   ./gradlew :app:assembleDebug
+   ```
+
+5. **Test Firestore Security Rules (optional, requires Firebase CLI & Node.js):**
+   ```bash
+   firebase emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"
+   ```
 
 ---
 
 ## Automated GitHub APK Releases
 
-This repository includes `.github/workflows/release-apk.yml` to test, build, and publish installable APKs automatically as **GitHub Releases**:
+The included `.github/workflows/release.yml` workflow automates testing, building, checksum generation, and publishing GitHub Releases with installable APKs:
 
-1. **Trigger via Tag Push:**
+1. **Release via Git Tag:**
    ```bash
    git tag v1.0.0
    git push origin v1.0.0
    ```
-2. **Or Trigger Manually:** Open **Actions → Release PairSync APK → Run workflow** and enter a version tag (e.g., `v1.0.0`).
-3. **Signed Release APKs (Optional):** Add `KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** to automatically include a signed `PairSync-<tag>-release.apk` alongside `PairSync-<tag>-debug.apk` and `SHA256SUMS.txt`.
+2. **Release Manually:** Go to **Actions → Release PairSync APK → Run workflow** and specify a version tag (e.g., `v1.0.0`).
+3. **Signed Release APKs (Optional):** Configure these repository secrets under **Settings → Secrets and variables → Actions**:
+   - `KEYSTORE_BASE64` — Base64-encoded `.jks` release keystore
+   - `STORE_PASSWORD` — Keystore password
+   - `KEY_PASSWORD` — Upload key (`upload` alias) password
 
----
-
-## Local Verification
-
-```bash
-# Run local JVM unit tests
-./gradlew :app:testDebugUnitTest --tests "com.example.PairSyncLogicTest"
-
-# Build debug APK
-./gradlew :app:assembleDebug
-```
+When configured, each GitHub Release includes `PairSync-<tag>-release.apk`, `PairSync-<tag>-debug.apk`, and `SHA256SUMS.txt`.

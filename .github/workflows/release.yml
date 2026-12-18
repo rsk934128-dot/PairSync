@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   build-and-release-apk:
+    name: Build, Sign & Publish APK
     runs-on: ubuntu-latest
 
     steps:
@@ -62,7 +63,7 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
 
-      - name: Build Signed Release APK (when keystore secrets are configured)
+      - name: Build Signed Release APK
         id: release_apk
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -75,6 +76,7 @@ jobs:
             ./gradlew :app:assembleRelease
             echo "has_release=true" >> "$GITHUB_OUTPUT"
           else
+            echo "Release keystore secrets not set; skipping release APK signing."
             echo "has_release=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -94,7 +96,7 @@ jobs:
           name: PairSync-${{ steps.meta.outputs.tag }}-apks
           path: release-assets/*
 
-      - name: Create GitHub Release with APK
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
